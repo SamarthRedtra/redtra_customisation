@@ -3,7 +3,7 @@
 
 import frappe
 from frappe import _
-from frappe.utils import flt, formatdate, cstr
+from frappe.utils import cstr, flt, formatdate, getdate
 from frappe.utils.jinja import get_jenv
 
 
@@ -104,43 +104,7 @@ def get_data(filters):
 	slip_names = [ss.name for ss in salary_slips]
 	slip_map = {ss.name: ss for ss in salary_slips}
 
-	# Fetch all attendance breakup rows for these slips in one query
-	detail_filters = {"parent": ["in", slip_names]}
-	if filters.get("project"):
-		detail_filters["project"] = filters.get("project")
-
-	breakup_rows = frappe.get_all(
-		"Salary Slip Attendance Detail",
-		filters=detail_filters,
-		fields=[
-			"parent",
-			"date",
-			"attendance_status",
-			"check_in",
-			"check_out",
-			"project",
-			"standard_working_hours",
-			"regular_hours",
-			"overtime_hours",
-			"overtime_amount",
-		],
-		order_by="parent asc, date asc",
-	)
-
-	if filters.get("shift_type"):
-		shift_attendances = frappe.get_all(
-			"Attendance",
-			filters={
-				"attendance_date": ["between", [filters.get("from_date"), filters.get("to_date")]],
-				"shift": filters.get("shift_type"),
-			},
-			fields=["employee", "attendance_date"],
-		)
-		valid_pairs = {(att.employee, att.attendance_date) for att in shift_attendances}
-		breakup_rows = [
-			row for row in breakup_rows
-			if (slip_map[row.parent].employee, row.date) in valid_pairs
-		]
+	breakup_rows = _get_breakup_rows(filters, slip_names, slip_map)
 
 	data = []
 	for row in breakup_rows:
@@ -163,6 +127,87 @@ def get_data(filters):
 		})
 
 	return data
+
+
+BREAKUP_FIELDS = [
+	"parent",
+	"date",
+	"attendance_status",
+	"check_in",
+	"check_out",
+	"project",
+	"standard_working_hours",
+	"regular_hours",
+	"overtime_hours",
+	"overtime_amount",
+]
+
+
+def _get_breakup_rows(filters, slip_names, slip_map):
+	"""Breakup rows of the slips, narrowed by the Project / Shift Type filters.
+
+	A Sunday or holiday with no project (and, for Shift Type, no attendance) would be dropped by those
+	filters; it is kept for every employee who has at least one row matching the filters. Sundays booked
+	to another project or attended under another shift stay out.
+	"""
+	breakup_rows = frappe.get_all(
+		"Salary Slip Attendance Detail",
+		filters={"parent": ["in", slip_names]},
+		fields=BREAKUP_FIELDS,
+		order_by="parent asc, date asc",
+	)
+
+	project = filters.get("project")
+	shift_type = filters.get("shift_type")
+	if not (project or shift_type):
+		return breakup_rows
+
+	shift_pairs = attended_pairs = set()
+	if shift_type:
+		shift_attendances = frappe.get_all(
+			"Attendance",
+			filters={
+				"attendance_date": ["between", [filters.get("from_date"), filters.get("to_date")]],
+				"shift": shift_type,
+			},
+			fields=["employee", "attendance_date"],
+		)
+		shift_pairs = {(att.employee, getdate(att.attendance_date)) for att in shift_attendances}
+		employees = list({ss.employee for ss in slip_map.values()})
+		attended_pairs = {
+			(att.employee, getdate(att.attendance_date))
+			for att in frappe.get_all(
+				"Attendance",
+				filters={
+					"employee": ["in", employees],
+					"attendance_date": ["between", [filters.get("from_date"), filters.get("to_date")]],
+					"docstatus": ["!=", 2],
+				},
+				fields=["employee", "attendance_date"],
+			)
+		}
+
+	def matches(row):
+		if project and row.project != project:
+			return False
+		if shift_type and (slip_map[row.parent].employee, getdate(row.date)) not in shift_pairs:
+			return False
+		return True
+
+	def is_unassigned_off_day(row):
+		"""Sunday / holiday not booked to any project and not attended under any shift."""
+		day = getdate(row.date)
+		if day.weekday() != 6 and cstr(row.attendance_status) != "Holiday":
+			return False
+		if row.project:
+			return False
+		return not (shift_type and (slip_map[row.parent].employee, day) in attended_pairs)
+
+	matched_slips = {row.parent for row in breakup_rows if matches(row)}
+	return [
+		row for row in breakup_rows
+		if matches(row) or (row.parent in matched_slips and is_unassigned_off_day(row))
+	]
 
 
 def _get_salary_slips(filters):
@@ -241,43 +286,7 @@ def download_employee_wise_print(
 	slip_names = [ss.name for ss in salary_slips]
 	slip_map = {ss.name: ss for ss in salary_slips}
 
-	# Fetch all attendance breakup rows for these slips in one query
-	detail_filters = {"parent": ["in", slip_names]}
-	if filters.get("project"):
-		detail_filters["project"] = filters.get("project")
-
-	breakup_rows = frappe.get_all(
-		"Salary Slip Attendance Detail",
-		filters=detail_filters,
-		fields=[
-			"parent",
-			"date",
-			"attendance_status",
-			"check_in",
-			"check_out",
-			"project",
-			"standard_working_hours",
-			"regular_hours",
-			"overtime_hours",
-			"overtime_amount",
-		],
-		order_by="parent asc, date asc",
-	)
-
-	if filters.get("shift_type"):
-		shift_attendances = frappe.get_all(
-			"Attendance",
-			filters={
-				"attendance_date": ["between", [filters.get("from_date"), filters.get("to_date")]],
-				"shift": filters.get("shift_type"),
-			},
-			fields=["employee", "attendance_date"],
-		)
-		valid_pairs = {(att.employee, att.attendance_date) for att in shift_attendances}
-		breakup_rows = [
-			row for row in breakup_rows
-			if (slip_map[row.parent].employee, row.date) in valid_pairs
-		]
+	breakup_rows = _get_breakup_rows(filters, slip_names, slip_map)
 
 	# Group by salary slip (one per employee in the period)
 	rows_by_slip = {}
