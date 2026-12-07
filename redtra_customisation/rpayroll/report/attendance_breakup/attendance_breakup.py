@@ -143,12 +143,18 @@ BREAKUP_FIELDS = [
 ]
 
 
+# Breakup statuses of days the employee did not work.
+NOT_WORKED_STATUSES = ("Holiday", "Absent", "On Leave")
+# Attendance statuses that mean the employee worked that day (under the attendance's shift).
+WORKED_ATTENDANCE_STATUSES = ["Present", "Half Day", "Work From Home"]
+
+
 def _get_breakup_rows(filters, slip_names, slip_map):
 	"""Breakup rows of the slips, narrowed by the Project / Shift Type filters.
 
-	A Sunday or holiday with no project (and, for Shift Type, no attendance) would be dropped by those
-	filters; it is kept for every employee who has at least one row matching the filters. Sundays booked
-	to another project or attended under another shift stay out.
+	Days the employee did not work (Sunday, holiday, absent, on leave) carry no project and often no
+	shift, so those filters would drop them. They are kept for every employee who has at least one row
+	matching the filters. Days booked to another project, or worked under another shift, stay out.
 	"""
 	breakup_rows = frappe.get_all(
 		"Salary Slip Attendance Detail",
@@ -182,6 +188,7 @@ def _get_breakup_rows(filters, slip_names, slip_map):
 					"employee": ["in", employees],
 					"attendance_date": ["between", [filters.get("from_date"), filters.get("to_date")]],
 					"docstatus": ["!=", 2],
+					"status": ["in", WORKED_ATTENDANCE_STATUSES],
 				},
 				fields=["employee", "attendance_date"],
 			)
@@ -194,10 +201,10 @@ def _get_breakup_rows(filters, slip_names, slip_map):
 			return False
 		return True
 
-	def is_unassigned_off_day(row):
-		"""Sunday / holiday not booked to any project and not attended under any shift."""
+	def is_unassigned_day_off(row):
+		"""Sunday, holiday, absence or leave not booked to any project and not worked under any shift."""
 		day = getdate(row.date)
-		if day.weekday() != 6 and cstr(row.attendance_status) != "Holiday":
+		if day.weekday() != 6 and cstr(row.attendance_status) not in NOT_WORKED_STATUSES:
 			return False
 		if row.project:
 			return False
@@ -206,7 +213,7 @@ def _get_breakup_rows(filters, slip_names, slip_map):
 	matched_slips = {row.parent for row in breakup_rows if matches(row)}
 	return [
 		row for row in breakup_rows
-		if matches(row) or (row.parent in matched_slips and is_unassigned_off_day(row))
+		if matches(row) or (row.parent in matched_slips and is_unassigned_day_off(row))
 	]
 
 
