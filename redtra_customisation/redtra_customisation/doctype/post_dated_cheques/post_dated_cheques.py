@@ -199,18 +199,40 @@ def get_existing_pdc_for_invoice(reference_doctype, reference_name, exclude_pdc=
 	if not rows:
 		return None
 
-	parents = [row.parent for row in rows]
-	active = frappe.get_all(
+	parents = list({row.parent for row in rows})
+	active = _reserving_pdcs(parents)
+	return next((parent for parent in parents if parent in active), None)
+
+
+def _reserving_pdcs(pdc_names):
+	"""PDCs that still hold back part of an invoice's outstanding.
+
+	A submitted, uncancelled PDC reserves its allocation until its Payment Entry is submitted.
+	From then on the payment is in the ledger and already lowers the invoice outstanding, so
+	counting the PDC as well would deduct the same cheque twice.
+	"""
+	if not pdc_names:
+		return set()
+	pdcs = frappe.get_all(
 		"Post Dated Cheques",
 		filters={
-			"name": ["in", parents],
+			"name": ["in", list(pdc_names)],
 			"docstatus": 1,
 			"status": ["!=", "Cancelled"],
 		},
-		pluck="name",
-		limit=1,
+		fields=["name", "payment_entry"],
 	)
-	return active[0] if active else None
+	linked_entries = [pdc.payment_entry for pdc in pdcs if pdc.payment_entry]
+	posted = set(
+		frappe.get_all(
+			"Payment Entry",
+			filters={"name": ["in", linked_entries], "docstatus": 1},
+			pluck="name",
+		)
+		if linked_entries
+		else []
+	)
+	return {pdc.name for pdc in pdcs if pdc.payment_entry not in posted}
 
 
 def _effective_pdc_line_allocation(allocated_amount, parent_pdc_amount, parent_total_allocated):
@@ -306,19 +328,7 @@ def get_active_pdc_allocated_amount(reference_doctype, reference_name, exclude_p
 	if not rows:
 		return 0.0
 
-	parent_names = list({row.parent for row in rows})
-	active_parents = set(
-		frappe.get_all(
-			"Post Dated Cheques",
-			filters={
-				"name": ["in", parent_names],
-				"docstatus": 1,
-				"status": ["!=", "Cancelled"],
-			},
-			pluck="name",
-		)
-		or []
-	)
+	active_parents = _reserving_pdcs({row.parent for row in rows})
 	if not active_parents:
 		return 0.0
 
@@ -353,7 +363,7 @@ def get_active_pdc_allocated_amount(reference_doctype, reference_name, exclude_p
 
 
 def get_remaining_pdc_allocatable(reference_doctype, reference_name, exclude_pdc=None):
-	"""Outstanding invoice amount not yet reserved on other active PDCs."""
+	"""Outstanding invoice amount not yet reserved on other PDCs still awaiting payment."""
 	outstanding = get_primary_invoice_outstanding(reference_doctype, reference_name)
 	already_allocated = get_active_pdc_allocated_amount(
 		reference_doctype, reference_name, exclude_pdc=exclude_pdc
@@ -385,6 +395,10 @@ def _active_pdc_allocation_subquery():
 				AND ref.reference_name = inv.name
 				AND pdc.docstatus = 1
 				AND IFNULL(pdc.status, '') != 'Cancelled'
+				AND NOT EXISTS (
+					SELECT 1 FROM `tabPayment Entry` posted_pe
+					WHERE posted_pe.name = pdc.payment_entry AND posted_pe.docstatus = 1
+				)
 				AND (%(current_pdc)s = '' OR pdc.name != %(current_pdc)s)
 		), 0)
 	"""
