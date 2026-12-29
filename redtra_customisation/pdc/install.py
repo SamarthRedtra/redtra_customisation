@@ -11,6 +11,7 @@ from redtra_customisation.purchase_invoice.custom_fields import (
 	PURCHASE_INVOICE_POINT_ADJUSTMENT_CUSTOM_FIELDS,
 	PURCHASE_INVOICE_ROUNDING_CUSTOM_FIELDS,
 )
+from redtra_customisation.rpayroll.arrears import CUSTOM_FIELDS as ARREARS_CUSTOM_FIELDS
 from redtra_customisation.setup import (
 	get_sales_partner_commission_custom_fields,
 	get_work_order_custom_fields,
@@ -83,6 +84,7 @@ def after_install():
 	create_custom_fields(PURCHASE_INVOICE_ROUNDING_CUSTOM_FIELDS, ignore_validate=True)
 	create_custom_fields(get_sales_partner_commission_custom_fields(), ignore_validate=True)
 	create_custom_fields(get_work_order_custom_fields(), ignore_validate=True)
+	create_custom_fields(ARREARS_CUSTOM_FIELDS, ignore_validate=True)
 	create_property_setters()
 	frappe.msgprint("PDC Management custom fields have been created")
 
@@ -95,4 +97,5 @@ def after_migrate():
 	create_custom_fields(PURCHASE_INVOICE_ROUNDING_CUSTOM_FIELDS, ignore_validate=True)
 	create_custom_fields(get_sales_partner_commission_custom_fields(), ignore_validate=True)
 	create_custom_fields(get_work_order_custom_fields(), ignore_validate=True)
+	create_custom_fields(ARREARS_CUSTOM_FIELDS, ignore_validate=True)
 	create_property_setters()

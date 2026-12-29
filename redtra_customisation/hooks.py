@@ -184,6 +184,10 @@ override_doctype_class = {
 # Hook on document methods and events
 
 doc_events = {
+	"Additional Salary": {
+		"before_validate": "redtra_customisation.rpayroll.arrears.check_reason",
+		"before_update_after_submit": "redtra_customisation.rpayroll.arrears.check_reason",
+	},
 	"Attendance": {
 		"before_save": "redtra_customisation.rhr.doctype.attendance.attendance_overtime.before_save_attendance",
 		"on_submit": "redtra_customisation.rhr.doctype.attendance.attendance_overtime.on_submit_attendance",
