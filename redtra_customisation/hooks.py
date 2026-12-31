@@ -170,6 +170,7 @@ permission_query_conditions = {
 # Override standard doctype classes
 
 override_doctype_class = {
+	"Additional Salary": "redtra_customisation.rpayroll.additional_salary.CustomAdditionalSalary",
 	"Bank Statement Import": "redtra_customisation.override.bank_statement_import.CustomBankStatementImport",
 	"BOM Creator": "redtra_customisation.override.bom_creator.CustomBOMCreator",
 	"Purchase Invoice": "redtra_customisation.override.purchase_invoice.CustomPurchaseInvoice",

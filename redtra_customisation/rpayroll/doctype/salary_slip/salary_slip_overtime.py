@@ -3,11 +3,13 @@
 
 import frappe
 from frappe.query_builder.functions import Count
-from frappe.utils import cint, date_diff, flt, getdate
+from frappe.utils import add_days, cint, date_diff, flt, getdate
 
+from hrms.payroll.doctype.additional_salary.additional_salary import get_additional_salaries
 from hrms.payroll.doctype.salary_slip.salary_slip import (
 	SalarySlip,
 	get_period_factor,
+	get_salary_component_data,
 	set_loan_repayment,
 )
 from redtra_customisation.rpayroll.overtime_helpers import (
@@ -18,10 +20,62 @@ from redtra_customisation.rpayroll.overtime_helpers import (
 from frappe.utils import cint
 
 class SalarySlipOvertime(SalarySlip):
+	# --- Final settlement paid after the employee has left ---
+	# A slip for a period after the relieving date pays only the one-time Additional Salary
+	# (gratuity, arrears, ...) of that period: no salary days, no penalty.
+
+	def _left_before_period(self) -> bool:
+		return bool(self.relieving_date and getdate(self.relieving_date) < getdate(self.start_date))
+
+	def _payments_after_leaving(self, component_type: str) -> list:
+		"""One-time Additional Salary of this period, dated after the relieving date."""
+		if not self.relieving_date or getdate(self.relieving_date) >= getdate(self.end_date):
+			return []
+		start_date = max(getdate(self.start_date), getdate(add_days(self.relieving_date, 1)))
+		return [
+			d
+			for d in get_additional_salaries(self.employee, start_date, self.end_date, component_type)
+			if not d.is_recurring
+		]
+
+	def validate_dates(self):
+		if self._left_before_period() and self._payments_after_leaving("earnings"):
+			self.validate_from_to_dates("start_date", "end_date")
+			return
+		super().validate_dates()
+
+	def add_structure_components(self, component_type):
+		if not self._left_before_period():
+			return super().add_structure_components(component_type)
+		self.data, self.default_data = self.get_data_for_eval()
+		self.set(component_type, [d for d in self.get(component_type) if d.additional_salary])
+
+	def add_additional_salary_components(self, component_type):
+		if not self._left_before_period():
+			super().add_additional_salary_components(component_type)
+		for d in self._payments_after_leaving(component_type):
+			self.update_component_row(get_salary_component_data(d.component), d.amount, component_type, d)
+
+	def add_employee_benefits(self):
+		if not self._left_before_period():
+			super().add_employee_benefits()
+
+	def apply_absenteeism_penalty(self):
+		if not self._left_before_period():
+			super().apply_absenteeism_penalty()
+
+	def build_attendance_breakup(self):
+		if self._left_before_period():
+			self.set("attendance_breakup", [])
+			return
+		super().build_attendance_breakup()
+
 	def get_working_days_details(self, lwp=None, for_preview=0):
 		super().get_working_days_details(lwp=lwp, for_preview=for_preview)
 		if not for_preview:
 			self._set_monthly_payment_days_denominator()
+			if self._left_before_period():
+				self.payment_days = self.absent_days = self.leave_without_pay = self.unmarked_days = 0
 
 	def _set_monthly_payment_days_denominator(self):
 		"""Keep payment_days from attendance but prorate against the normal monthly cycle.
